@@ -458,7 +458,7 @@ def enviar_alerta(frase, mensagem, teste=False, esperar=False):
                 time.sleep(2)
                 continue
             if status == 200 and isinstance(r, dict) and r.get("repetido"):
-                log("Alerta repetido (ja avisado ha menos de 6 min): a nuvem ignorou a copia.")
+                log("Alerta repetido (ja avisado agora ha pouco): a nuvem ignorou a copia.")
             elif status == 200:
                 env = r.get("enviados", 0) if isinstance(r, dict) else 0
                 aviso = r.get("aviso", "") if isinstance(r, dict) else ""
