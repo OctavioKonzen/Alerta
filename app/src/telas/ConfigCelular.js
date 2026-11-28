@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { supabase } from '../supabase';
 import { cores, s } from '../estilo';
+import { agendarRepeticoes, lerAlarme, salvarAlarme } from '../alarme';
+import { criarCanal } from '../notificacoes';
 
 // Tempo minimo entre dois avisos da MESMA frase no celular (o Discord tem o seu,
 // escolhido pelo administrador de cada servidor no site).
@@ -14,6 +16,23 @@ export default function ConfigCelular({ userId }) {
   const [intervalo, setIntervalo] = useState(360);
   const [som, setSom] = useState(true);
   const [aviso, setAviso] = useState('');
+  const [alarme, setAlarme] = useState({ vezes: 1, intervalo: 5 });
+
+  useEffect(() => { lerAlarme().then(setAlarme); }, []);
+
+  function mudarAlarme(campo, delta, min, max) {
+    const novo = { ...alarme, som, [campo]: Math.max(min, Math.min(max, (alarme[campo] || 0) + delta)) };
+    setAlarme(novo);
+    salvarAlarme(novo).catch(() => {});
+  }
+
+  async function testarAlarme() {
+    await criarCanal();
+    const cfg = { ...alarme, som };
+    await agendarRepeticoes('Teste do alarme', 'Assim o celular vai tocar quando chegar um alerta.', '',
+      { ...cfg, vezes: cfg.vezes + 1 });
+    Alert.alert('Teste do alarme', `Saia do app agora. Ele vai tocar ${cfg.vezes} vez(es), a cada ${cfg.intervalo} s. Abra o app para parar.`);
+  }
 
   useEffect(() => {
     supabase.from('config_usuario').select('intervalo_celular, som_celular').eq('user_id', userId).maybeSingle()
@@ -26,6 +45,7 @@ export default function ConfigCelular({ userId }) {
   async function salvar(novo) {
     const cfg = { intervalo_celular: intervalo, som_celular: som, ...novo };
     setIntervalo(cfg.intervalo_celular); setSom(cfg.som_celular);
+    salvarAlarme({ ...alarme, som: cfg.som_celular }).catch(() => {});
     const { error } = await supabase.from('config_usuario')
       .upsert({ user_id: userId, ...cfg, updated_at: new Date().toISOString() });
     setAviso(error ? 'Nao consegui salvar: ' + error.message : 'Salvo!');
@@ -52,7 +72,32 @@ export default function ConfigCelular({ userId }) {
         <Switch value={som} onValueChange={(v) => salvar({ som_celular: v })}
           trackColor={{ true: cores.destaque }} />
       </View>
+      <Text style={[s.valor, { fontWeight: '700', marginTop: 16 }]}>Tocar como alarme</Text>
+      <Text style={{ color: cores.fraco, fontSize: 12, marginBottom: 6 }}>
+        Quando chega um alerta, o celular toca de novo várias vezes. Para parar: abra o app ou toque na notificação.
+      </Text>
+      <Contador rotulo="Tocar" valor={alarme.vezes} sufixo={alarme.vezes === 1 ? 'vez (sem alarme)' : 'vezes'}
+        menos={() => mudarAlarme('vezes', -1, 1, 30)} mais={() => mudarAlarme('vezes', 1, 1, 30)} />
+      <Contador rotulo="A cada" valor={alarme.intervalo} sufixo="segundos"
+        menos={() => mudarAlarme('intervalo', -1, 2, 60)} mais={() => mudarAlarme('intervalo', 1, 2, 60)} />
+      <TouchableOpacity style={s.botaoSec} onPress={() => testarAlarme().catch((e) => Alert.alert('Alarme', e.message))}>
+        <Text style={s.botaoSecTexto}>Testar alarme</Text>
+      </TouchableOpacity>
       {aviso ? <Text style={{ color: cores.fraco, fontSize: 12, marginTop: 6 }}>{aviso}</Text> : null}
+    </View>
+  );
+}
+
+function Contador({ rotulo, valor, sufixo, menos, mais }) {
+  const b = { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: cores.borda,
+    alignItems: 'center', justifyContent: 'center' };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
+      <Text style={{ color: cores.fraco, width: 60 }}>{rotulo}</Text>
+      <TouchableOpacity style={b} onPress={menos}><Text style={{ color: cores.texto, fontSize: 18 }}>−</Text></TouchableOpacity>
+      <Text style={{ color: cores.texto, fontSize: 16, fontWeight: '700', width: 44, textAlign: 'center' }}>{valor}</Text>
+      <TouchableOpacity style={b} onPress={mais}><Text style={{ color: cores.texto, fontSize: 18 }}>+</Text></TouchableOpacity>
+      <Text style={{ color: cores.fraco, marginLeft: 10 }}>{sufixo}</Text>
     </View>
   );
 }

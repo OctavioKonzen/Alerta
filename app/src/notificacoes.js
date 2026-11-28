@@ -1,7 +1,8 @@
-import { Linking, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { supabase } from './supabase';
+import { pararAlarme, registrarTarefaAlarme } from './alarme';
 
 // Mostra a notificacao mesmo com o app aberto.
 Notifications.setNotificationHandler({
@@ -104,11 +105,15 @@ export async function desregistrarCelular() {
 // Tocar na notificacao abre o servidor no Roblox (se tiver link).
 export function ouvirToques() {
   const abrir = (resp) => {
+    if (resp) pararAlarme();
     const req = resp?.notification?.request;
     const link = req?.content?.data?.link || req?.trigger?.remoteMessage?.data?.link;
     if (link) Linking.openURL(link).catch(() => {});
   };
+  registrarTarefaAlarme();
+  pararAlarme();   // abriu o app: para o alarme
   Notifications.getLastNotificationResponseAsync().then(abrir);
   const sub = Notifications.addNotificationResponseReceivedListener(abrir);
-  return () => sub.remove();
+  const estado = AppState.addEventListener('change', (e) => { if (e === 'active') pararAlarme(); });
+  return () => { sub.remove(); estado.remove(); };
 }

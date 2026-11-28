@@ -125,7 +125,21 @@ async function enviarFcm(token: string, titulo: string, corpo: string, dados: Re
       }),
     },
   );
-  if (r.ok) return "ok";
+  if (r.ok) {
+    // Mensagem so de dados: acorda o app (mesmo fechado) para tocar como alarme, se a pessoa ligou.
+    await fetch(`https://fcm.googleapis.com/v1/projects/${conta!.project_id}/messages:send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${acesso}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: {
+          token,
+          data: { tipo: "alarme", titulo, corpo, link: dados.link ?? "" },
+          android: { priority: "HIGH", ttl: "120s" },
+        },
+      }),
+    }).catch(() => {});
+    return "ok";
+  }
   const erro = await r.json().catch(() => ({}));
   const codigo = JSON.stringify(erro);
   if (r.status === 404 || codigo.includes("UNREGISTERED") || codigo.includes("INVALID_ARGUMENT")) {

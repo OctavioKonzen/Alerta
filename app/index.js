@@ -1,4 +1,5 @@
 import 'react-native-url-polyfill/auto';
+import './src/alarme';   // tarefa do alarme (precisa existir antes do app abrir)
 import { Component } from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { registerRootComponent } from 'expo';
