@@ -28,6 +28,16 @@ export async function criarCanal() {
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     bypassDnd: true,
   });
+  // Mesmo alerta, sem som (usado quando a pessoa desliga o som no app; o Android
+  // nao deixa trocar o som de um canal depois de criado, por isso sao dois canais).
+  await Notifications.setNotificationChannelAsync('alertas_silencio', {
+    name: 'Alertas do jogo (sem som)',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 600, 300, 600],
+    lightColor: '#E53935',
+    sound: null,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
 }
 
 // Abre a tela do celular onde a pessoa liga "Flutuante" / "Pop-up" para este canal.

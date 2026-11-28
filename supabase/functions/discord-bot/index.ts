@@ -24,7 +24,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const NOME_FUNCAO = "discord-bot";
-const VERSAO_BOT = "2026-11-20.8";   // muda a cada publicacao (para saber qual versao esta no ar)
+const VERSAO_BOT = "2026-11-28.1";   // muda a cada publicacao (para saber qual versao esta no ar)
 const VOLTAR_APP = "alertaroblox://discord";
 const SITE = "https://octaviokonzen.github.io/Alerta/";   // painel do bot (GitHub Pages)
 const DIAS_SESSAO_WEB = 30;
@@ -250,7 +250,7 @@ async function acao(userId: string, corpo: Record<string, unknown>) {
     const servidores = await servidoresEmComum(pessoa.token);
     const ids = servidores.map((g) => g.id);
     const [{ data: configs }, { data: meus }, { data: infos }] = await Promise.all([
-      supa.from("discord_servidores").select("guild_id, channel_id, canal_nome").in("guild_id", ids.length ? ids : ["-"]),
+      supa.from("discord_servidores").select("*").in("guild_id", ids.length ? ids : ["-"]),
       supa.from("discord_participantes").select("guild_id").eq("user_id", userId),
       supa.from("discord_info_canal").select("guild_id, channel_id, canal_nome").in("guild_id", ids.length ? ids : ["-"]),
     ]);
@@ -265,6 +265,7 @@ async function acao(userId: string, corpo: Record<string, unknown>) {
           id: g.id, nome: g.name, admin: ehAdmin(g),
           icone: g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64` : null,
           canal: c ? { id: c.channel_id, nome: c.canal_nome } : null,   // canal do servidor (do admin)
+          intervalo: c ? (c.intervalo ?? 360) : null,                   // segundos entre avisos da mesma frase
           participando: participo.has(g.id),                            // meus alertas vao para la?
           info_canal: infoDe.has(g.id)                                  // canal do /info (null = qualquer canal)
             ? { id: infoDe.get(g.id)!.channel_id, nome: infoDe.get(g.id)!.canal_nome } : null,
@@ -334,6 +335,17 @@ async function acao(userId: string, corpo: Record<string, unknown>) {
       supa.from("trello_cartoes").select("id", { count: "exact", head: true }),
     ]);
     return { ok: true, secoes: secoes ?? 0, itens: itens ?? 0 };
+  }
+
+  // Intervalo entre avisos da mesma frase neste servidor (so administrador)
+  if (qual === "intervalo_servidor") {
+    const guildId = String(corpo.guild_id);
+    const seg = Math.round(Number(corpo.segundos));
+    if (!Number.isFinite(seg) || seg < 30 || seg > 86400) throw new Error("intervalo invalido");
+    await servidorComoAdmin(pessoa.token, guildId);
+    const { error } = await supa.from("discord_servidores").update({ intervalo: seg }).eq("guild_id", guildId);
+    if (error) throw new Error(/intervalo/.test(error.message) ? "rode o SQL 0014 no Supabase" : error.message);
+    return { ok: true };
   }
 
   // Canal onde o comando /info funciona (so administrador; channel_id vazio = qualquer canal)
@@ -1178,7 +1190,7 @@ Deno.serve(async (req) => {
         await supa.from("sessoes_web").delete().eq("token_hash", await sha256(sessaoWeb));
         return json({ ok: true });
       }
-      if (!["painel", "canais", "escolher", "remover", "participar", "participar_todos", "desligar", "info_canal", "trello_atualizar", "info_diagnostico", "frases", "frase_add", "frase_del"].includes(qual)) return json({ erro: "acao invalida" }, 403);
+      if (!["painel", "canais", "escolher", "remover", "participar", "participar_todos", "desligar", "info_canal", "intervalo_servidor", "trello_atualizar", "info_diagnostico", "frases", "frase_add", "frase_del"].includes(qual)) return json({ erro: "acao invalida" }, 403);
       return json(await acao(dono, corpo));
     }
 

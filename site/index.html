@@ -435,11 +435,30 @@
         acaoServidor("desligar", g, ev.currentTarget, `Canal desligado em ${g.nome}.`);
       } }, "Desligar canal"));
     }
+    // Tempo entre avisos da mesma frase NESTE servidor (separado do celular; so administrador muda)
+    let blocoIntervalo = null;
+    if (g.admin && g.canal) {
+      const opcoes = [[30,"30 segundos"],[60,"1 minuto"],[120,"2 minutos"],[300,"5 minutos"],[360,"6 minutos"],
+        [600,"10 minutos"],[900,"15 minutos"],[1800,"30 minutos"],[3600,"1 hora"]];
+      const atual = g.intervalo ?? 360;
+      if (!opcoes.some(([v]) => v === atual)) opcoes.push([atual, Math.round(atual / 60) + " minutos"]);
+      const sel = el("select", { style: "background:var(--sec);color:var(--texto);border:1px solid var(--sec2);border-radius:8px;padding:8px;font:inherit" },
+        ...opcoes.map(([v, n]) => { const o = el("option", { value: v }, n); if (v === atual) o.selected = true; return o; }));
+      sel.onchange = async () => {
+        sel.disabled = true;
+        try { await chamar("intervalo_servidor", { guild_id: g.id, segundos: Number(sel.value) });
+          aviso(`Pronto! Em ${g.nome} a mesma frase só repete depois de ${sel.selectedOptions[0].textContent}.`); g.intervalo = Number(sel.value); }
+        catch (e) { aviso(e.message, true); sel.value = String(g.intervalo ?? 360); }
+        sel.disabled = false;
+      };
+      blocoIntervalo = el("div", { class: "detalhe" }, "Repetir a mesma frase neste servidor só depois de: ", sel);
+    }
     return el("div", { class: "cartao servidor" },
       el("div", { class: "cab" }, icone, el("div", { style: "min-width:0" }, el("div", { class: "nome" }, g.nome), estado)),
       botoes.children.length ? botoes : null,
       g.admin ? el("div", { class: "detalhe", style: "margin-bottom:-6px" }, "Administrador") : null,
       g.admin ? admin : null,
+      blocoIntervalo,
       g.admin ? blocoInfo(g) : null);
   }
 

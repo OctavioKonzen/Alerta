@@ -98,7 +98,7 @@ async function acessoGoogle(): Promise<string> {
   return tokenGoogle.valor;
 }
 
-async function enviarFcm(token: string, titulo: string, corpo: string, dados: Record<string, string>) {
+async function enviarFcm(token: string, titulo: string, corpo: string, dados: Record<string, string>, som = true) {
   const acesso = await acessoGoogle();
   const r = await fetch(
     `https://fcm.googleapis.com/v1/projects/${conta!.project_id}/messages:send`,
@@ -114,8 +114,8 @@ async function enviarFcm(token: string, titulo: string, corpo: string, dados: Re
             priority: "HIGH",
             ttl: "120s",
             notification: {
-              channel_id: "alertas",
-              sound: "default",
+              channel_id: som ? "alertas" : "alertas_silencio",   // o app cria os dois canais
+              sound: som ? "default" : undefined,
               default_vibrate_timings: true,
               notification_priority: "PRIORITY_MAX",
               visibility: "PUBLIC",
@@ -135,9 +135,29 @@ async function enviarFcm(token: string, titulo: string, corpo: string, dados: Re
   return "erro";
 }
 
+// ---------- intervalo de repeticao por destino (celular e cada servidor do Discord) ----------
+// true = pode mandar agora (e ja marca o envio). Sem a tabela (SQL 0014 nao rodado): sempre pode.
+async function podeEnviar(userId: string, destino: string, frase: string, intervaloSeg: number) {
+  const { data, error } = await supa.from("ultimos_envios").select("enviado_em")
+    .eq("user_id", userId).eq("destino", destino).eq("frase", frase).maybeSingle();
+  if (error) return true;
+  if (data && Date.now() - new Date(data.enviado_em).getTime() < intervaloSeg * 1000) return false;
+  await supa.from("ultimos_envios").upsert({ user_id: userId, destino, frase, enviado_em: new Date().toISOString() });
+  return true;
+}
+
+async function configCelular(userId: string) {
+  const { data } = await supa.from("config_usuario").select("intervalo_celular, som_celular").eq("user_id", userId).maybeSingle();
+  return { intervalo: data?.intervalo_celular ?? 360, som: data?.som_celular ?? true };
+}
+
 async function enviarPush(userId: string, alertaId: number, alerta: Record<string, any>) {
   const { data: tokens } = await supa.from("push_tokens").select("token").eq("user_id", userId);
   if (!tokens?.length) return { enviados: 0, aviso: "nenhum celular logado" };
+  const cfg = await configCelular(userId).catch(() => ({ intervalo: 360, som: true }));
+  if (!alerta.teste && alerta.frase && !(await podeEnviar(userId, "celular", alerta.frase, cfg.intervalo))) {
+    return { enviados: 0, aviso: `celular: essa frase ja foi avisada ha menos de ${Math.round(cfg.intervalo / 60)} min` };
+  }
 
   const titulo = alerta.teste ? "Teste do Alerta Roblox" : `🚨 ${alerta.frase ?? "Mensagem detectada"}`;
   const texto_ = [
@@ -148,7 +168,7 @@ async function enviarPush(userId: string, alertaId: number, alerta: Record<strin
 
   try {
     const resultados = await Promise.all(
-      tokens.map((t) => enviarFcm(t.token, titulo, texto_, dados).then((r) => ({ t: t.token, r }))),
+      tokens.map((t) => enviarFcm(t.token, titulo, texto_, dados, cfg.som).then((r) => ({ t: t.token, r }))),
     );
     const mortos = resultados.filter((x) => x.r === "morto").map((x) => x.t);
     if (mortos.length) await supa.from("push_tokens").delete().in("token", mortos);
@@ -182,9 +202,21 @@ async function enviarDiscord(userId: string, a: Record<string, unknown>) {
   // Servidores onde a pessoa participa -> canal escolhido pelo administrador de cada um
   const { data: meus } = await supa.from("discord_participantes").select("guild_id").eq("user_id", userId);
   if (!meus?.length) return 0;
-  const { data: canais } = await supa.from("discord_servidores").select("guild_id, channel_id")
+  let { data: canais, error: erroCanais } = await supa.from("discord_servidores").select("guild_id, channel_id, intervalo")
     .in("guild_id", meus.map((m) => m.guild_id));
+  if (erroCanais) {   // SQL 0014 ainda nao rodado: sem a coluna intervalo
+    ({ data: canais } = await supa.from("discord_servidores").select("guild_id, channel_id").in("guild_id", meus.map((m) => m.guild_id)));
+  }
   if (!canais?.length) return 0;
+  // intervalo de cada servidor (escolhido pelo administrador no site)
+  if (!a.teste && a.frase) {
+    const liberados = [];
+    for (const c of canais) {
+      if (await podeEnviar(userId, String(c.guild_id), String(a.frase), Number((c as any).intervalo ?? 360))) liberados.push(c);
+    }
+    canais = liberados;
+    if (!canais.length) return 0;
+  }
 
   const campos = [
     a.mensagem ? { name: "Lido no chat", value: String(a.mensagem).slice(0, 1000), inline: false } : null,
@@ -252,14 +284,17 @@ Deno.serve(async (req) => {
     teste: corpo.teste === true,
     mapa: texto(corpo.mapa, 20), codigo_servidor: texto(corpo.codigo_servidor, 200),
   };
-  // Trava contra repeticao: mesma frase da mesma conta ha menos de 6 minutos = copia
-  // (o PC tentou de novo, ou tem dois PCs ligados na mesma conta). Testes sempre passam.
+  // Trava contra copias: a mesma frase da mesma conta em menos de 25 s (o PC tentou de novo,
+  // ou dois PCs na mesma conta). O intervalo de verdade e por destino (celular / cada servidor).
+  // Sem o SQL 0014, mantem a trava antiga de 6 minutos.
   if (!alerta.teste && alerta.frase) {
-    const seisMinutos = new Date(Date.now() - 360_000).toISOString();
+    const { error: semTabela } = await supa.from("ultimos_envios").select("frase", { head: true, count: "exact" }).limit(1);
+    const janela = semTabela ? 360_000 : 25_000;
+    const desde = new Date(Date.now() - janela).toISOString();
     const { count: repetidos } = await supa.from("alerts").select("id", { count: "exact", head: true })
-      .eq("user_id", pc.user_id).eq("frase", alerta.frase).eq("teste", false).gte("created_at", seisMinutos);
+      .eq("user_id", pc.user_id).eq("frase", alerta.frase).eq("teste", false).gte("created_at", desde);
     if ((repetidos ?? 0) > 0) {
-      return resposta({ ok: true, enviados: 0, discord: 0, repetido: true, aviso: "repetido (ja avisado ha menos de 6 min), ignorado" });
+      return resposta({ ok: true, enviados: 0, discord: 0, repetido: true, aviso: "repetido, ignorado" });
     }
   }
 

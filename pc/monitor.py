@@ -58,7 +58,7 @@ MENSAGENS = {
 }
 LIMIAR_TEXTO = 0.80      # 0 a 1. Menor = tolera mais erros de leitura (e mais falsos alarmes)
 INTERVALO = 1.0          # segundos entre cada verificacao
-COOLDOWN = 360           # segundos minimos entre dois alertas da mesma frase (6 minutos)
+COOLDOWN = 30            # segundos minimos entre dois alertas da mesma frase (a nuvem aplica o tempo do celular e de cada servidor)
 SUMIU_SEG = 15           # a mensagem so "sumiu" depois de tantos segundos sem aparecer
 ZOOM_OCR = 2             # aumenta a imagem antes de ler (ajuda com letras pequenas)
 
@@ -205,6 +205,14 @@ def carregar_opcoes():
             globals()["COOLDOWN"] = 360
         mudou = True
         salvar_config(opcoes_versao=3)
+    # Versao 4: o tempo de repeticao agora e escolhido no app (celular) e no site (cada servidor do
+    # Discord); o PC so evita mandar a mesma frase duas vezes em 30 s.
+    if dados.get("opcoes_versao", 1) < 4:
+        if opcoes.get("cooldown") == 360:
+            opcoes["cooldown"] = 30
+            globals()["COOLDOWN"] = 30
+        mudou = True
+        salvar_config(opcoes_versao=4)
     if mudou:
         salvar_config(opcoes=opcoes)
 

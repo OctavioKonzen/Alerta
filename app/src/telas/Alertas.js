@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../supabase';
 import { abrirConfigFlutuante, testarNotificacao } from '../notificacoes';
 import { cores, s } from '../estilo';
+import ConfigCelular from './ConfigCelular';
 
 export default function Alertas({ userId }) {
   const [lista, setLista] = useState([]);
@@ -63,7 +64,9 @@ export default function Alertas({ userId }) {
       data={lista}
       keyExtractor={(a) => String(a.id)}
       refreshControl={<RefreshControl refreshing={carregando} onRefresh={carregar} tintColor={cores.destaque} />}
-      ListHeaderComponent={mostrarDica ? (
+      ListHeaderComponent={<>
+        <ConfigCelular userId={userId} />
+        {mostrarDica ? (
         <View style={[s.cartao, { borderColor: cores.destaque }]}>
           <Text style={[s.valor, { fontWeight: '700', marginBottom: 6 }]}>Notificacao flutuante</Text>
           <Text style={{ color: cores.fraco, lineHeight: 20 }}>
@@ -85,6 +88,7 @@ export default function Alertas({ userId }) {
           <Text style={{ color: cores.fraco, fontSize: 12 }}>Notificacao flutuante</Text>
         </TouchableOpacity>
       )}
+      </>}
       ListEmptyComponent={<Text style={s.vazio}>Nenhum alerta ainda. Quando o PC detectar uma mensagem, ela aparece aqui.</Text>}
       ListFooterComponent={lista.length ? (
         <TouchableOpacity style={s.botaoSec} onPress={limpar}>
