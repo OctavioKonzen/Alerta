@@ -27,7 +27,7 @@ export async function salvarAlarme(cfg) {
 export async function agendarRepeticoes(titulo, corpo, link, cfg) {
   const c = cfg || (await lerAlarme());
   const vezes = Math.max(1, Math.min(30, Number(c.vezes) || 1));
-  const intervalo = Math.max(2, Math.min(120, Number(c.intervalo) || 5));
+  const intervalo = Math.max(1, Math.min(120, Number(c.intervalo) || 5));
   for (let i = 1; i < vezes; i++) {
     await Notifications.scheduleNotificationAsync({
       content: {

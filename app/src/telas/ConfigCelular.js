@@ -55,7 +55,7 @@ export default function ConfigCelular({ userId }) {
     <View style={s.cartao}>
       <Text style={[s.valor, { fontWeight: '700', marginBottom: 4 }]}>Notificacoes do celular</Text>
       <Text style={{ color: cores.fraco, fontSize: 13, marginBottom: 8 }}>
-        Repetir a mesma frase no celular so depois de:
+        Novo alerta da MESMA frase so depois de (evita o mesmo evento chegar repetido):
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {OPCOES.map(([seg, nome]) => (
@@ -72,14 +72,14 @@ export default function ConfigCelular({ userId }) {
         <Switch value={som} onValueChange={(v) => salvar({ som_celular: v })}
           trackColor={{ true: cores.destaque }} />
       </View>
-      <Text style={[s.valor, { fontWeight: '700', marginTop: 16 }]}>Tocar como alarme</Text>
+      <Text style={[s.valor, { fontWeight: '700', marginTop: 16 }]}>Alarme de cada alerta</Text>
       <Text style={{ color: cores.fraco, fontSize: 12, marginBottom: 6 }}>
         Quando chega um alerta, o celular toca de novo várias vezes. Para parar: abra o app ou toque na notificação.
       </Text>
       <Contador rotulo="Tocar" valor={alarme.vezes} sufixo={alarme.vezes === 1 ? 'vez (sem alarme)' : 'vezes'}
         menos={() => mudarAlarme('vezes', -1, 1, 30)} mais={() => mudarAlarme('vezes', 1, 1, 30)} />
-      <Contador rotulo="A cada" valor={alarme.intervalo} sufixo="segundos"
-        menos={() => mudarAlarme('intervalo', -1, 2, 60)} mais={() => mudarAlarme('intervalo', 1, 2, 60)} />
+      <Contador rotulo="A cada" valor={alarme.intervalo} sufixo={alarme.intervalo === 1 ? "segundo" : "segundos"}
+        menos={() => mudarAlarme('intervalo', -1, 1, 60)} mais={() => mudarAlarme('intervalo', 1, 1, 60)} />
       <TouchableOpacity style={s.botaoSec} onPress={() => testarAlarme().catch((e) => Alert.alert('Alarme', e.message))}>
         <Text style={s.botaoSecTexto}>Testar alarme</Text>
       </TouchableOpacity>
