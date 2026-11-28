@@ -556,15 +556,86 @@ def monitores_do_windows():
         return []
 
 
-def selecionar_area(pai, ao_terminar):
-    """Tela escura por cima de CADA monitor: arraste um retangulo. Chama ao_terminar(regiao|None)."""
-    monitores = monitores_do_windows()
-    if not monitores:
+def listar_monitores():
+    """Monitores do Windows (principal primeiro); reserva: mss; ultima reserva: a tela do Tk."""
+    lista = monitores_do_windows()
+    if lista:
+        return lista
+    try:
+        with mss.mss() as sct:
+            return [dict(m) for m in sct.monitors[1:]] or [dict(sct.monitors[0])]
+    except Exception:
+        return []
+
+
+def cobrir_monitor(janela, mon):
+    """Janela sem borda cobrindo exatamente o monitor (em pe, deitado, a esquerda/acima do principal)."""
+    janela.overrideredirect(True)
+    janela.maxsize(100000, 100000)   # o Tk limita ao tamanho da tela principal
+    # ATENCAO: no Tk "-1920" e a partir da DIREITA; posicao negativa de verdade e "+-1920"
+    geo = f"{mon['width']}x{mon['height']}+{mon['left']}+{mon['top']}"
+    janela.geometry(geo)
+    janela.update_idletasks()
+    janela.geometry(geo)             # reaplica (o Windows pode mexer ao trocar de monitor)
+    try:
+        hwnd = int(janela.wm_frame(), 16)
+        ctypes.windll.user32.SetWindowPos(hwnd, -1, mon["left"], mon["top"], mon["width"], mon["height"], 0x0010)
+    except Exception:
+        pass
+
+
+def rotulo_monitor(i, mon):
+    return f"Monitor {i}" + (" (principal)" if mon.get("principal") or i == 1 else "") + f"  {mon['width']}×{mon['height']}"
+
+
+def mostrar_numeros(pai, monitores):
+    """Numero grande em cada monitor (para saber qual e qual). Devolve as janelas."""
+    janelas = []
+    for i, mon in enumerate(monitores, start=1):
+        j = tk.Toplevel(pai)
+        cobrir_monitor(j, mon)
+        j.attributes("-topmost", True)
+        j.attributes("-alpha", 0.55)
+        j.configure(bg=COR["destaque"])
+        tk.Label(j, text=str(i), bg=COR["destaque"], fg="white", font=("Segoe UI", 160, "bold")).pack(expand=True)
+        janelas.append(j)
+    return janelas
+
+
+def perguntar_monitor(pai, monitores, atual=None):
+    """Janelinha: em qual monitor esta o Roblox? Mostra o numero em cada tela. Devolve o indice ou None."""
+    numeros = mostrar_numeros(pai, monitores)
+    win = ctk.CTkToplevel(pai)
+    win.title("Escolher monitor")
+    win.configure(fg_color=COR["fundo"])
+    win.resizable(False, False)
+    win.attributes("-topmost", True)
+    escolha = {"v": None}
+    ctk.CTkLabel(win, text="Em qual monitor está o Roblox?", text_color=COR["texto"],
+                 font=fonte(15, "bold")).pack(padx=22, pady=(20, 4))
+    ctk.CTkLabel(win, text="O número aparece grande em cada tela.", text_color=COR["fraco"],
+                 font=fonte(12)).pack(padx=22, pady=(0, 10))
+    for i, mon in enumerate(monitores):
+        def clicar(i=i):
+            escolha["v"] = i
+            win.destroy()
+        botao(win, rotulo_monitor(i + 1, mon), clicar, "pri" if i == atual else "sec", width=280).pack(padx=22, pady=4)
+    botao(win, "Cancelar", win.destroy, "sec", width=120).pack(padx=22, pady=(10, 18))
+    trazer_para_frente(win)
+    win.after(200, win.grab_set)
+    pai.wait_window(win)
+    for j in numeros:
         try:
-            with mss.mss() as sct:
-                monitores = sct.monitors[1:] or [sct.monitors[0]]
+            j.destroy()
         except Exception:
-            monitores = [{"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}]
+            pass
+    return escolha["v"]
+
+
+def selecionar_area(pai, ao_terminar, monitores=None):
+    """Tela escura por cima de CADA monitor: arraste um retangulo. Chama ao_terminar(regiao|None)."""
+    monitores = monitores or listar_monitores() or [
+        {"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}]
     log("Escolher area: monitores", [(m["left"], m["top"], m["width"], m["height"]) for m in monitores])
     estado = {"x0": 0, "y0": 0, "ret": None, "canvas": None, "fim": False}
     janelas = []
@@ -603,10 +674,7 @@ def selecionar_area(pai, ao_terminar):
 
     for mon in monitores:   # uma janela do tamanho exato de cada monitor (em pe ou deitado)
         janela = tk.Toplevel(pai)
-        janela.overrideredirect(True)
-        # O Tk limita a janela ao tamanho da tela PRINCIPAL; monitor em pe (mais alto) ficava pela metade
-        janela.maxsize(100000, 100000)
-        janela.geometry(f"{mon['width']}x{mon['height']}+{mon['left']}+{mon['top']}")
+        cobrir_monitor(janela, mon)
         janela.attributes("-topmost", True)
         janela.attributes("-alpha", 0.30)
         janela.configure(bg="black", cursor="crosshair")
@@ -623,12 +691,7 @@ def selecionar_area(pai, ao_terminar):
     for janela, mon in zip(janelas, monitores):
         janela.deiconify()
         janela.lift()
-        try:   # garante pelo Windows a posicao e o tamanho exatos do monitor
-            janela.update_idletasks()
-            hwnd = int(janela.wm_frame(), 16)   # a janela "de fora" que o Windows enxerga
-            ctypes.windll.user32.SetWindowPos(hwnd, -1, mon["left"], mon["top"], mon["width"], mon["height"], 0x0010)
-        except Exception:
-            pass
+        cobrir_monitor(janela, mon)
     janelas[0].focus_force()
 
 
@@ -1623,6 +1686,19 @@ class App:
         self.em_segundo_plano(conectar_discord, fim)
 
     def escolher_area(self):
+        monitores = listar_monitores()
+        log("Monitores:", [(m["left"], m["top"], m["width"], m["height"]) for m in monitores])
+        if len(monitores) > 1:
+            r = ler_config().get("regiao") or {}
+            cx, cy = r.get("left", 0) + r.get("width", 0) // 2, r.get("top", 0) + r.get("height", 0) // 2
+            atual = next((i for i, m in enumerate(monitores)
+                          if m["left"] <= cx < m["left"] + m["width"] and m["top"] <= cy < m["top"] + m["height"]), 0)
+            i = perguntar_monitor(self.root, monitores, atual)
+            if i is None:
+                log("Escolha da área cancelada.")
+                return
+            monitores = [monitores[i]]
+            log(f"Monitor {i + 1} escolhido.")
         log("Deixe o jogo visivel. Em 3 segundos a tela escurece: arraste sobre a area das mensagens.")
         self.root.withdraw()
 
@@ -1636,7 +1712,7 @@ class App:
             self.mostrar()
         def abrir():
             try:
-                selecionar_area(self.root, pronto)
+                selecionar_area(self.root, pronto, monitores)
                 log("Tela de selecao aberta.")
             except Exception as erro:
                 log("Nao consegui abrir a tela de selecao:", repr(erro))
@@ -2091,7 +2167,11 @@ def autoteste():
         if len(janelas) != len(mons):
             raise RuntimeError(f"{len(janelas)} telas escuras para {len(mons)} monitores")
         for w in janelas:
-            w.event_generate("<Escape>")
+            w.destroy()
+        for w in mostrar_numeros(janela, mons):
+            janela.update()
+            log(f"AUTOTESTE Numero do monitor: {w.winfo_width()}x{w.winfo_height()} em {w.winfo_rootx()},{w.winfo_rooty()}")
+            w.destroy()
         janela.update()
         janela.destroy()
         log(f"AUTOTESTE Janela: ok | icone: {caminho_recurso('icone.ico') or 'nao encontrado'}")
