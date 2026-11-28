@@ -20,18 +20,26 @@ let tokenAtual = null;
 // Canal com importancia MAXIMA: e o que permite a notificacao flutuante (aparece em cima da tela).
 export async function criarCanal() {
   if (Platform.OS !== 'android') return;
-  await Notifications.setNotificationChannelAsync('alertas', {
-    name: 'Alertas do jogo',
+  // Canais novos (o Android nao deixa mudar o som de um canal ja criado; os antigos
+  // "alertas" ficaram mudos em alguns celulares). Apaga os antigos para nao confundir.
+  for (const velho of ['alertas', 'alertas_silencio']) {
+    try { await Notifications.deleteNotificationChannelAsync(velho); } catch {}
+  }
+  await Notifications.setNotificationChannelAsync('alerta_som', {
+    name: 'Alertas do jogo (com som)',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 600, 300, 600, 300, 600],
     lightColor: '#E53935',
     sound: 'default',
+    enableVibrate: true,
+    // volume de ALARME (toca mais alto, como despertador)
+    ...(Notifications.AndroidAudioUsage ? { audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType?.SONIFICATION } } : {}),
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     bypassDnd: true,
   });
   // Mesmo alerta, sem som (usado quando a pessoa desliga o som no app; o Android
   // nao deixa trocar o som de um canal depois de criado, por isso sao dois canais).
-  await Notifications.setNotificationChannelAsync('alertas_silencio', {
+  await Notifications.setNotificationChannelAsync('alerta_mudo', {
     name: 'Alertas do jogo (sem som)',
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 600, 300, 600],
@@ -49,7 +57,7 @@ export async function abrirConfigFlutuante() {
     await IntentLauncher.startActivityAsync('android.settings.CHANNEL_NOTIFICATION_SETTINGS', {
       extra: {
         'android.provider.extra.APP_PACKAGE': 'com.octaviokonzen.alerta',
-        'android.provider.extra.CHANNEL_ID': 'alertas',
+        'android.provider.extra.CHANNEL_ID': 'alerta_som',
       },
     });
   } catch {
@@ -70,7 +78,7 @@ export async function testarNotificacao() {
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: 5,
-      channelId: 'alertas',
+      channelId: 'alerta_som',
     },
   });
 }

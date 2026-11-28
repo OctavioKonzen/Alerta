@@ -40,7 +40,7 @@ export async function agendarRepeticoes(titulo, corpo, link, cfg) {
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
         seconds: i * intervalo,
-        channelId: c.som ? 'alertas' : 'alertas_silencio',
+        channelId: c.som ? 'alerta_som' : 'alerta_mudo',
       },
     });
   }

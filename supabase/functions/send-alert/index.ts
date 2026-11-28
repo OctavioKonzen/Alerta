@@ -114,7 +114,7 @@ async function enviarFcm(token: string, titulo: string, corpo: string, dados: Re
             priority: "HIGH",
             ttl: "120s",
             notification: {
-              channel_id: som ? "alertas" : "alertas_silencio",   // o app cria os dois canais
+              channel_id: som ? "alerta_som" : "alerta_mudo",   // o app cria os dois canais (os antigos "alertas" ficaram mudos em alguns celulares)
               sound: som ? "default" : undefined,
               default_vibrate_timings: true,
               notification_priority: "PRIORITY_MAX",
