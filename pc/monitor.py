@@ -2078,6 +2078,21 @@ def autoteste():
         janela.withdraw()
         ctk.CTkButton(janela, text="teste").pack()
         janela.update()
+        mons = monitores_do_windows()
+        log(f"AUTOTESTE Monitores (Windows): {mons}")
+        if not mons:
+            raise RuntimeError("lista de monitores vazia")
+        resultado = []
+        selecionar_area(janela, resultado.append)
+        janela.update()
+        janelas = [w for w in janela.winfo_children() if isinstance(w, tk.Toplevel)]
+        for w in janelas:
+            log(f"AUTOTESTE Tela escura: {w.winfo_width()}x{w.winfo_height()} em {w.winfo_rootx()},{w.winfo_rooty()}")
+        if len(janelas) != len(mons):
+            raise RuntimeError(f"{len(janelas)} telas escuras para {len(mons)} monitores")
+        for w in janelas:
+            w.event_generate("<Escape>")
+        janela.update()
         janela.destroy()
         log(f"AUTOTESTE Janela: ok | icone: {caminho_recurso('icone.ico') or 'nao encontrado'}")
     except Exception as erro:
