@@ -636,6 +636,101 @@ def perguntar_monitor(pai, monitores, atual=None, auto=None):
     return escolha["v"]
 
 
+def area_pela_foto(pai, mon, ao_terminar, foto=None):
+    """Mostra uma FOTO do monitor numa janela normal; a pessoa arrasta sobre o chat na foto
+    e a posicao e convertida para a tela de verdade. Nada fica por cima da tela, entao
+    funciona com qualquer quantidade/posicao/escala de monitores. Chama ao_terminar(regiao|None)."""
+    import base64
+    import io
+    from PIL import Image
+    if foto is None:
+        with mss.mss() as sct:
+            g = sct.grab({"left": mon["left"], "top": mon["top"], "width": mon["width"], "height": mon["height"]})
+            foto = Image.frombytes("RGB", g.size, g.bgra, "raw", "BGRX")
+    W, H = foto.size
+    esc = min(1.0, (pai.winfo_screenwidth() * 0.85) / W, (pai.winfo_screenheight() * 0.72) / H)
+    pw, ph = max(1, int(W * esc)), max(1, int(H * esc))
+    win = ctk.CTkToplevel(pai)
+    win.title("Marcar a área do chat")
+    win.configure(fg_color=COR["fundo"])
+    win.resizable(False, False)
+    ctk.CTkLabel(win, text="Arraste o mouse em cima do CHAT na foto (de cima a baixo das mensagens).",
+                 text_color=COR["texto"], font=fonte(13, "bold"), wraplength=max(320, pw)).pack(padx=14, pady=(12, 6))
+    png = io.BytesIO()
+    foto.resize((pw, ph)).save(png, "PNG")
+    imagem = tk.PhotoImage(master=win, data=base64.b64encode(png.getvalue()))
+    tela = tk.Canvas(win, width=pw, height=ph, highlightthickness=0, cursor="crosshair")
+    tela.pack(padx=14)
+    tela.create_image(0, 0, image=imagem, anchor="nw")
+    tela.imagem = imagem   # nao deixa a foto sumir
+    estado = {"ret": None, "a": None, "b": None, "fim": False}
+    aviso = ctk.CTkLabel(win, text="Nenhuma área marcada ainda.", text_color=COR["fraco"], font=fonte(12))
+    aviso.pack(pady=(6, 0))
+
+    def regiao():
+        if not estado["a"] or not estado["b"]:
+            return None
+        (x0, y0), (x1, y1) = estado["a"], estado["b"]
+        x0, x1 = sorted((max(0, min(pw, x0)), max(0, min(pw, x1))))
+        y0, y1 = sorted((max(0, min(ph, y0)), max(0, min(ph, y1))))
+        r = {"left": mon["left"] + round(x0 / esc), "top": mon["top"] + round(y0 / esc),
+             "width": round((x1 - x0) / esc), "height": round((y1 - y0) / esc)}
+        return r if r["width"] > 5 and r["height"] > 5 else None
+
+    def apertou(e):
+        estado["a"] = estado["b"] = (e.x, e.y)
+        if estado["ret"]:
+            tela.delete(estado["ret"])
+        estado["ret"] = tela.create_rectangle(e.x, e.y, e.x, e.y, outline="red", width=3)
+
+    def arrastou(e):
+        if estado["ret"]:
+            estado["b"] = (e.x, e.y)
+            tela.coords(estado["ret"], *estado["a"], e.x, e.y)
+
+    def soltou(e):
+        arrastou(e)
+        r = regiao()
+        aviso.configure(text=f"Área marcada: {r['width']}×{r['height']}. Clique em Salvar." if r
+                        else "Muito pequena: arraste de novo.", text_color=COR["ok"] if r else COR["atencao"])
+
+    def terminar(r):
+        if estado["fim"]:
+            return
+        estado["fim"] = True
+        win.destroy()
+        ao_terminar(r)
+
+    def foto_nova():
+        estado["fim"] = True
+        win.destroy()
+        log("Tirando outra foto em 3 segundos (deixe o chat aparecendo)...")
+        pai.withdraw()
+
+        def de_novo():
+            try:
+                area_pela_foto(pai, mon, ao_terminar)
+            finally:
+                pai.deiconify()
+        pai.after(3000, de_novo)
+
+    tela.bind("<ButtonPress-1>", apertou)
+    tela.bind("<B1-Motion>", arrastou)
+    tela.bind("<ButtonRelease-1>", soltou)
+    fila = ctk.CTkFrame(win, fg_color="transparent")
+    fila.pack(padx=14, pady=12, fill="x")
+    botao(fila, "Salvar área", lambda: terminar(regiao()) if regiao() else
+          aviso.configure(text="Primeiro arraste em cima do chat na foto.", text_color=COR["atencao"]),
+          "pri", width=140).pack(side="right", padx=(8, 0))
+    botao(fila, "Cancelar", lambda: terminar(None), "sec", width=100).pack(side="right", padx=(8, 0))
+    botao(fila, "Tirar outra foto", foto_nova, "sec", width=140).pack(side="left")
+    win.protocol("WM_DELETE_WINDOW", lambda: terminar(None))
+    win.bind("<Escape>", lambda e: terminar(None))
+    trazer_para_frente(win)
+    win.after(200, win.grab_set)
+    return win
+
+
 def selecionar_area(pai, ao_terminar, monitores=None):
     """Tela escura por cima de CADA monitor: arraste um retangulo. Chama ao_terminar(regiao|None)."""
     monitores = monitores or listar_monitores() or [
@@ -1704,8 +1799,10 @@ class App:
                 return
             monitores = [monitores[i]]
             log(f"Monitor {i + 1} escolhido.")
-        log("Agora a tela escurece: arraste sobre a area das mensagens (ESC ou botao direito cancela).")
+        log("Tirando uma foto do monitor (a janela some por um instante)...")
         self.root.withdraw()
+        mon = monitores[0] if monitores else {"left": 0, "top": 0, "width": self.root.winfo_screenwidth(),
+                                              "height": self.root.winfo_screenheight()}
 
         def pronto(regiao):
             if regiao:
@@ -1714,16 +1811,20 @@ class App:
                 self.monitor.reiniciar()
             else:
                 log("Escolha da área cancelada.")
-            self.mostrar()
+
         def abrir():
-            try:
-                selecionar_area(self.root, pronto, monitores)
-                log("Tela de selecao aberta.")
-            except Exception as erro:
-                log("Nao consegui abrir a tela de selecao:", repr(erro))
+            try:   # a foto e tirada com esta janela escondida
+                from PIL import Image
+                with mss.mss() as sct:
+                    g = sct.grab({k: mon[k] for k in ("left", "top", "width", "height")})
+                    foto = Image.frombytes("RGB", g.size, g.bgra, "raw", "BGRX")
                 self.mostrar()
-                dialogo(self.root, "Área da tela", f"Não consegui abrir a seleção da área:\n{erro}", tipo="erro")
-        self.root.after(800, abrir)
+                area_pela_foto(self.root, mon, pronto, foto)
+            except Exception as erro:
+                self.mostrar()
+                log("Nao consegui tirar a foto da tela:", repr(erro))
+                dialogo(self.root, "Área da tela", f"Não consegui tirar a foto da tela:\n{erro}", tipo="erro")
+        self.root.after(600, abrir)
 
     def enviar_teste(self):
         if not ler_config().get("chave_pc"):
@@ -2168,6 +2269,10 @@ def autoteste():
         if escolhido != 1:
             raise RuntimeError("janela de escolher monitor nao respondeu")
         resultado = []
+        jf = area_pela_foto(janela, mons[0], resultado.append)
+        janela.update()
+        log(f"AUTOTESTE Foto para marcar a area: {jf.winfo_width()}x{jf.winfo_height()}")
+        jf.destroy()
         selecionar_area(janela, resultado.append)
         janela.update()
         janelas = [w for w in janela.winfo_children() if isinstance(w, tk.Toplevel)]
