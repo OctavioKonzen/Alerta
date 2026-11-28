@@ -110,10 +110,13 @@ OPCOES = {
     "atualizar_sozinho": "ATUALIZAR_SOZINHO",
 }
 
-try:  # evita problemas de escala (DPI) no Windows
-    ctypes.windll.user32.SetProcessDPIAware()
+try:  # escala (DPI) por monitor: as coordenadas batem mesmo com monitores em escalas diferentes
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
 except Exception:
-    pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
 
 try:
     cv2.setNumThreads(1)   # OpenCV com 1 nucleo so (sobra processador para o Roblox)
@@ -477,17 +480,28 @@ def capturar(sct, regiao):
 
 
 def selecionar_area(pai, ao_terminar):
-    """Tela escura por cima de tudo: arraste um retangulo. Chama ao_terminar(regiao|None)."""
+    """Tela escura por cima de TODOS os monitores: arraste um retangulo. Chama ao_terminar(regiao|None)."""
+    # Area de todos os monitores juntos (o segundo monitor pode ficar a esquerda: posicao negativa)
+    try:
+        with mss.mss() as sct:
+            todos = sct.monitors[0]
+            monitores = sct.monitors[1:] or [todos]
+    except Exception:
+        todos = {"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}
+        monitores = [todos]
     janela = tk.Toplevel(pai)
-    janela.attributes("-fullscreen", True)
+    janela.overrideredirect(True)          # sem borda, cobrindo todos os monitores
+    janela.geometry(f"{todos['width']}x{todos['height']}{todos['left']:+d}{todos['top']:+d}")
     janela.attributes("-topmost", True)
     janela.attributes("-alpha", 0.30)
     janela.configure(bg="black", cursor="crosshair")
     canvas = tk.Canvas(janela, bg="black", highlightthickness=0, cursor="crosshair")
     canvas.pack(fill="both", expand=True)
-    canvas.create_text(
-        janela.winfo_screenwidth() // 2, 40, fill="white", font=("Arial", 22, "bold"),
-        text="Arraste o mouse sobre a area das mensagens  (ESC cancela)")
+    for mon in monitores:                  # o aviso aparece em cada monitor
+        canvas.create_text(
+            mon["left"] - todos["left"] + mon["width"] // 2, mon["top"] - todos["top"] + 40,
+            fill="white", font=("Arial", 22, "bold"),
+            text="Arraste o mouse sobre a area das mensagens  (ESC ou botao direito cancela)")
     estado = {"x0": 0, "y0": 0, "ret": None, "fim": False}
 
     def terminar(regiao):
@@ -518,6 +532,7 @@ def selecionar_area(pai, ao_terminar):
     canvas.bind("<B1-Motion>", arrastou)
     canvas.bind("<ButtonRelease-1>", soltou)
     janela.bind("<Escape>", lambda e: terminar(None))
+    canvas.bind("<ButtonPress-3>", lambda e: terminar(None))   # botao direito tambem cancela
     janela.deiconify()
     janela.lift()
     janela.focus_force()
