@@ -589,15 +589,24 @@ def rotulo_monitor(i, mon):
 
 
 def mostrar_numeros(pai, monitores):
-    """Numero grande em cada monitor (para saber qual e qual). Devolve as janelas."""
+    """Quadrado com o numero no meio de cada monitor (como o "Identificar" do Windows).
+    Pequeno e sem pegar clique, para nao tampar a janelinha de escolha. Devolve as janelas."""
     janelas = []
+    lado = 260
     for i, mon in enumerate(monitores, start=1):
         j = tk.Toplevel(pai)
-        cobrir_monitor(j, mon)
-        j.attributes("-topmost", True)
-        j.attributes("-alpha", 0.55)
+        cobrir_monitor(j, {"left": mon["left"] + (mon["width"] - lado) // 2, "width": lado, "height": lado,
+                           "top": mon["top"] + max(0, mon["height"] // 3 - lado // 2)})
+        j.attributes("-alpha", 0.85)
         j.configure(bg=COR["destaque"])
-        tk.Label(j, text=str(i), bg=COR["destaque"], fg="white", font=("Segoe UI", 160, "bold")).pack(expand=True)
+        tk.Label(j, text=str(i), bg=COR["destaque"], fg="white", font=("Segoe UI", 110, "bold")).pack(expand=True)
+        try:   # deixa o clique passar (WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            j.update_idletasks()
+            hwnd = int(j.wm_frame(), 16)
+            estilo = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
+            ctypes.windll.user32.SetWindowLongW(hwnd, -20, estilo | 0x80000 | 0x20)
+        except Exception:
+            pass
         janelas.append(j)
     return janelas
 
@@ -621,7 +630,10 @@ def perguntar_monitor(pai, monitores, atual=None):
             win.destroy()
         botao(win, rotulo_monitor(i + 1, mon), clicar, "pri" if i == atual else "sec", width=280).pack(padx=22, pady=4)
     botao(win, "Cancelar", win.destroy, "sec", width=120).pack(padx=22, pady=(10, 18))
+    win.bind("<Escape>", lambda e: win.destroy())
     trazer_para_frente(win)
+    win.after(50, win.lift)
+    win.after(300, win.focus_force)
     win.after(200, win.grab_set)
     pai.wait_window(win)
     for j in numeros:
