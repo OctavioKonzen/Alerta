@@ -77,6 +77,7 @@ jobs:
             --include-package=customtkinter --include-package-data=customtkinter `
             --include-package=rapidocr_onnxruntime --include-package-data=rapidocr_onnxruntime `
             --include-module=pystray._win32 `
+            --include-package=truststore --include-package=certifi --include-package-data=certifi `
             --include-data-files=instalador/icone.ico=icone.ico `
             --windows-icon-from-ico=instalador/icone.ico `
             --company-name=OctavioKonzen --product-name="Alerta Roblox" `

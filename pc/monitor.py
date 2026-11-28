@@ -238,6 +238,33 @@ def editar_config():
 
 
 # ----------------------------- HTTP ----------------------------------------
+# Certificados: usa a verificacao do proprio Windows (truststore), que busca a raiz que faltar
+# (sem isso dava CERTIFICATE_VERIFY_FAILED em alguns PCs). Reserva: lista do certifi.
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
+_ctx_certifi = None
+
+
+def abrir_url(req, timeout):
+    """urlopen que tenta de novo com os certificados do certifi se o Windows recusar."""
+    global _ctx_certifi
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if isinstance(e, urllib.error.HTTPError) or "CERTIFICATE" not in str(e.reason).upper():
+            raise
+        import ssl
+        import certifi
+        if _ctx_certifi is None:
+            _ctx_certifi = ssl.create_default_context(cafile=certifi.where())
+        log("Certificado recusado pelo Windows; tentando com a lista do certifi.")
+        return urllib.request.urlopen(req, timeout=timeout, context=_ctx_certifi)
+
+
 def http(url, dados=None, headers=None, metodo=None, timeout=15):
     """Retorna (status, resposta_json_ou_texto)."""
     h = {"User-Agent": USER_AGENT, "Accept": "application/json"}
@@ -248,7 +275,7 @@ def http(url, dados=None, headers=None, metodo=None, timeout=15):
     h.update(headers or {})
     req = urllib.request.Request(url, data=corpo, headers=h, method=metodo)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with abrir_url(req, timeout) as r:
             status, bruto = r.status, r.read()
     except urllib.error.HTTPError as e:
         status, bruto = e.code, e.read()
@@ -487,67 +514,83 @@ def capturar(sct, regiao):
     return np.ascontiguousarray(img[:, :, :3])  # BGRA -> BGR
 
 
+def posicao_mouse(e):
+    """Posicao REAL do mouse em pixels da tela (a mesma regua do mss), mesmo com monitores
+    em pe/deitado ou com escalas diferentes. Reserva: a posicao que o Tk informa."""
+    try:
+        import ctypes.wintypes
+        pt = ctypes.wintypes.POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return pt.x, pt.y
+    except Exception:
+        pass
+    return e.x_root, e.y_root
+
+
 def selecionar_area(pai, ao_terminar):
-    """Tela escura por cima de TODOS os monitores: arraste um retangulo. Chama ao_terminar(regiao|None)."""
-    # Area de todos os monitores juntos (o segundo monitor pode ficar a esquerda: posicao negativa)
+    """Tela escura por cima de CADA monitor: arraste um retangulo. Chama ao_terminar(regiao|None)."""
     try:
         with mss.mss() as sct:
-            todos = sct.monitors[0]
-            monitores = sct.monitors[1:] or [todos]
+            monitores = sct.monitors[1:] or [sct.monitors[0]]
     except Exception:
-        todos = {"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}
-        monitores = [todos]
-    janela = tk.Toplevel(pai)
-    janela.overrideredirect(True)          # sem borda, cobrindo todos os monitores
-    janela.geometry(f"{todos['width']}x{todos['height']}{todos['left']:+d}{todos['top']:+d}")
-    janela.attributes("-topmost", True)
-    janela.attributes("-alpha", 0.30)
-    janela.configure(bg="black", cursor="crosshair")
-    canvas = tk.Canvas(janela, bg="black", highlightthickness=0, cursor="crosshair")
-    canvas.pack(fill="both", expand=True)
-    for mon in monitores:                  # o aviso aparece em cada monitor
-        canvas.create_text(
-            mon["left"] - todos["left"] + mon["width"] // 2, mon["top"] - todos["top"] + 40,
-            fill="white", font=("Arial", 22, "bold"),
-            text="Arraste o mouse sobre a area das mensagens  (ESC ou botao direito cancela)")
-    estado = {"x0": 0, "y0": 0, "ret": None, "fim": False}
+        monitores = [{"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}]
+    log("Escolher area: monitores", [(m["left"], m["top"], m["width"], m["height"]) for m in monitores])
+    estado = {"x0": 0, "y0": 0, "ret": None, "canvas": None, "fim": False}
+    janelas = []
 
     def terminar(regiao):
         if estado["fim"]:
             return
         estado["fim"] = True
-        janela.destroy()
+        for j in janelas:
+            try:
+                j.destroy()
+            except Exception:
+                pass
+        if regiao:
+            log("Area escolhida:", regiao)
         ao_terminar(regiao)
 
     def apertou(e):
-        estado["x0"], estado["y0"] = e.x_root, e.y_root
-        estado["cx0"], estado["cy0"] = e.x, e.y
+        estado["x0"], estado["y0"] = posicao_mouse(e)
         if estado["ret"]:
-            canvas.delete(estado["ret"])
-        estado["ret"] = canvas.create_rectangle(e.x, e.y, e.x, e.y, outline="red", width=3)
+            estado["canvas"].delete(estado["ret"])
+        estado["canvas"] = e.widget
+        estado["cx0"], estado["cy0"] = e.x, e.y
+        estado["ret"] = e.widget.create_rectangle(e.x, e.y, e.x, e.y, outline="red", width=3)
 
     def arrastou(e):
         if estado["ret"]:
-            canvas.coords(estado["ret"], estado["cx0"], estado["cy0"], e.x, e.y)
+            estado["canvas"].coords(estado["ret"], estado["cx0"], estado["cy0"], e.x, e.y)
 
     def soltou(e):
-        x0, y0, x1, y1 = estado["x0"], estado["y0"], e.x_root, e.y_root
+        x0, y0 = estado["x0"], estado["y0"]
+        x1, y1 = posicao_mouse(e)
         w, h = abs(x1 - x0), abs(y1 - y0)
         terminar({"left": min(x0, x1), "top": min(y0, y1), "width": w, "height": h}
                  if w > 5 and h > 5 else None)
 
-    canvas.bind("<ButtonPress-1>", apertou)
-    canvas.bind("<B1-Motion>", arrastou)
-    canvas.bind("<ButtonRelease-1>", soltou)
-    janela.bind("<Escape>", lambda e: terminar(None))
-    canvas.bind("<ButtonPress-3>", lambda e: terminar(None))   # botao direito tambem cancela
-    janela.deiconify()
-    janela.lift()
-    janela.focus_force()
-    try:
-        janela.grab_set()      # todos os cliques vao para a selecao
-    except Exception:
-        pass
+    for mon in monitores:   # uma janela do tamanho exato de cada monitor (em pe ou deitado)
+        janela = tk.Toplevel(pai)
+        janela.overrideredirect(True)
+        janela.geometry(f"{mon['width']}x{mon['height']}{mon['left']:+d}{mon['top']:+d}")
+        janela.attributes("-topmost", True)
+        janela.attributes("-alpha", 0.30)
+        janela.configure(bg="black", cursor="crosshair")
+        canvas = tk.Canvas(janela, bg="black", highlightthickness=0, cursor="crosshair")
+        canvas.pack(fill="both", expand=True)
+        canvas.create_text(mon["width"] // 2, 40, fill="white", font=("Arial", 18, "bold"), width=mon["width"] - 40,
+                           text="Arraste o mouse sobre a area das mensagens  (ESC ou botao direito cancela)")
+        canvas.bind("<ButtonPress-1>", apertou)
+        canvas.bind("<B1-Motion>", arrastou)
+        canvas.bind("<ButtonRelease-1>", soltou)
+        canvas.bind("<ButtonPress-3>", lambda e: terminar(None))   # botao direito tambem cancela
+        janela.bind("<Escape>", lambda e: terminar(None))
+        janelas.append(janela)
+    for janela in janelas:
+        janela.deiconify()
+        janela.lift()
+    janelas[0].focus_force()
 
 
 _leitor = None
@@ -1074,7 +1117,7 @@ def baixar_instalador(info):
     destino = os.path.join(tempfile.gettempdir(), f"AlertaRoblox-Setup-{info['versao']}.exe")
     parcial = destino + ".parcial"
     req = urllib.request.Request(info["url"], headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(parcial, "wb") as f:
+    with abrir_url(req, 60) as resp, open(parcial, "wb") as f:
         shutil.copyfileobj(resp, f, 1024 * 1024)
     if os.path.getsize(parcial) < 5 * 1024 * 1024:
         os.remove(parcial)
@@ -1752,7 +1795,7 @@ def baixar_imagem(url, tamanho=40):
     from PIL import Image, ImageDraw
     import io
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=8) as r:
+    with abrir_url(req, 8) as r:
         img = Image.open(io.BytesIO(r.read())).convert("RGBA").resize((tamanho * 2, tamanho * 2))
     mascara = Image.new("L", img.size, 0)
     ImageDraw.Draw(mascara).ellipse((0, 0) + img.size, fill=255)
@@ -2000,6 +2043,17 @@ def autoteste():
         log(f"AUTOTESTE Janela: ok | icone: {caminho_recurso('icone.ico') or 'nao encontrado'}")
     except Exception as erro:
         log("AUTOTESTE Janela FALHOU:", repr(erro))
+        return 1
+    # Internet com certificado (a atualizacao baixa do GitHub)
+    try:
+        import ssl
+        import certifi
+        import truststore  # noqa: F401
+        ssl.create_default_context(cafile=certifi.where())
+        status, _ = http(f"{URL_VERSAO_PC}?t={int(time.time())}", timeout=20)
+        log(f"AUTOTESTE Internet: status {status} | ssl: {type(ssl.create_default_context()).__module__}")
+    except Exception as erro:
+        log("AUTOTESTE Internet FALHOU:", repr(erro))
         return 1
     return 0
 
