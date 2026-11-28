@@ -527,13 +527,44 @@ def posicao_mouse(e):
     return e.x_root, e.y_root
 
 
+def monitores_do_windows():
+    """Posicao e resolucao REAL de cada monitor, perguntando ao proprio Windows
+    (EnumDisplayMonitors). Principal primeiro. Vazio se nao der."""
+    try:
+        import ctypes.wintypes as wt
+
+        class INFO(ctypes.Structure):
+            _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+        lista = []
+        TIPO = ctypes.WINFUNCTYPE(ctypes.c_int, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+
+        def cada(hmon, _hdc, _ret, _p):
+            info = INFO()
+            info.cbSize = ctypes.sizeof(INFO)
+            if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+                r = info.rcMonitor
+                lista.append({"left": r.left, "top": r.top, "width": r.right - r.left,
+                              "height": r.bottom - r.top, "principal": bool(info.dwFlags & 1)})
+            return 1
+
+        ctypes.windll.user32.EnumDisplayMonitors(None, None, TIPO(cada), 0)
+        lista.sort(key=lambda m: not m["principal"])
+        return lista
+    except Exception as erro:
+        log("Nao consegui listar os monitores pelo Windows:", repr(erro))
+        return []
+
+
 def selecionar_area(pai, ao_terminar):
     """Tela escura por cima de CADA monitor: arraste um retangulo. Chama ao_terminar(regiao|None)."""
-    try:
-        with mss.mss() as sct:
-            monitores = sct.monitors[1:] or [sct.monitors[0]]
-    except Exception:
-        monitores = [{"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}]
+    monitores = monitores_do_windows()
+    if not monitores:
+        try:
+            with mss.mss() as sct:
+                monitores = sct.monitors[1:] or [sct.monitors[0]]
+        except Exception:
+            monitores = [{"left": 0, "top": 0, "width": pai.winfo_screenwidth(), "height": pai.winfo_screenheight()}]
     log("Escolher area: monitores", [(m["left"], m["top"], m["width"], m["height"]) for m in monitores])
     estado = {"x0": 0, "y0": 0, "ret": None, "canvas": None, "fim": False}
     janelas = []
@@ -575,7 +606,7 @@ def selecionar_area(pai, ao_terminar):
         janela.overrideredirect(True)
         # O Tk limita a janela ao tamanho da tela PRINCIPAL; monitor em pe (mais alto) ficava pela metade
         janela.maxsize(100000, 100000)
-        janela.geometry(f"{mon['width']}x{mon['height']}{mon['left']:+d}{mon['top']:+d}")
+        janela.geometry(f"{mon['width']}x{mon['height']}+{mon['left']}+{mon['top']}")
         janela.attributes("-topmost", True)
         janela.attributes("-alpha", 0.30)
         janela.configure(bg="black", cursor="crosshair")
@@ -594,7 +625,7 @@ def selecionar_area(pai, ao_terminar):
         janela.lift()
         try:   # garante pelo Windows a posicao e o tamanho exatos do monitor
             janela.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(janela.winfo_id()) or janela.winfo_id()
+            hwnd = int(janela.wm_frame(), 16)   # a janela "de fora" que o Windows enxerga
             ctypes.windll.user32.SetWindowPos(hwnd, -1, mon["left"], mon["top"], mon["width"], mon["height"], 0x0010)
         except Exception:
             pass
