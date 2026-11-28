@@ -1704,7 +1704,7 @@ class App:
                 return
             monitores = [monitores[i]]
             log(f"Monitor {i + 1} escolhido.")
-        log("Deixe o jogo visivel. Em 3 segundos a tela escurece: arraste sobre a area das mensagens.")
+        log("Agora a tela escurece: arraste sobre a area das mensagens (ESC ou botao direito cancela).")
         self.root.withdraw()
 
         def pronto(regiao):
@@ -1723,7 +1723,7 @@ class App:
                 log("Nao consegui abrir a tela de selecao:", repr(erro))
                 self.mostrar()
                 dialogo(self.root, "Área da tela", f"Não consegui abrir a seleção da área:\n{erro}", tipo="erro")
-        self.root.after(3000, abrir)
+        self.root.after(800, abrir)
 
     def enviar_teste(self):
         if not ler_config().get("chave_pc"):
