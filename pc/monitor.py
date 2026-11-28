@@ -1096,6 +1096,10 @@ def prioridade_baixa_nesta_thread():
         pass
 
 
+# So a frase nas ultimas linhas do chat pode ser evento novo (mensagem nova entra por baixo;
+# 4 linhas porque mensagem comprida quebra em duas ou tres).
+ULTIMAS_LINHAS = 4
+
 # Quando cada frase foi avisada pela ultima vez (sobrevive aos reinicios do monitor).
 _ultimos_alertas = {}
 
@@ -1110,6 +1114,8 @@ def _aparicoes(texto, chave):
     saida = []
     for i, l in enumerate(linhas):
         if similaridade(chave, normalizar(l)) >= LIMIAR_TEXTO:
+            if len(linhas) - 1 - i >= ULTIMAS_LINHAS:
+                continue                  # la em cima no historico: mensagem antiga (as novas entram por baixo)
             if i > 0:
                 saida.append(normalizar(linhas[i - 1])[:80])
             elif len(linhas) == 1:
