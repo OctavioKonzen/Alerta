@@ -573,6 +573,8 @@ def selecionar_area(pai, ao_terminar):
     for mon in monitores:   # uma janela do tamanho exato de cada monitor (em pe ou deitado)
         janela = tk.Toplevel(pai)
         janela.overrideredirect(True)
+        # O Tk limita a janela ao tamanho da tela PRINCIPAL; monitor em pe (mais alto) ficava pela metade
+        janela.maxsize(100000, 100000)
         janela.geometry(f"{mon['width']}x{mon['height']}{mon['left']:+d}{mon['top']:+d}")
         janela.attributes("-topmost", True)
         janela.attributes("-alpha", 0.30)
@@ -587,9 +589,15 @@ def selecionar_area(pai, ao_terminar):
         canvas.bind("<ButtonPress-3>", lambda e: terminar(None))   # botao direito tambem cancela
         janela.bind("<Escape>", lambda e: terminar(None))
         janelas.append(janela)
-    for janela in janelas:
+    for janela, mon in zip(janelas, monitores):
         janela.deiconify()
         janela.lift()
+        try:   # garante pelo Windows a posicao e o tamanho exatos do monitor
+            janela.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(janela.winfo_id()) or janela.winfo_id()
+            ctypes.windll.user32.SetWindowPos(hwnd, -1, mon["left"], mon["top"], mon["width"], mon["height"], 0x0010)
+        except Exception:
+            pass
     janelas[0].focus_force()
 
 
