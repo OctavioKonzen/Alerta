@@ -588,59 +588,51 @@ def rotulo_monitor(i, mon):
     return f"Monitor {i}" + (" (principal)" if mon.get("principal") or i == 1 else "") + f"  {mon['width']}×{mon['height']}"
 
 
-def mostrar_numeros(pai, monitores):
-    """Quadrado com o numero no meio de cada monitor (como o "Identificar" do Windows).
-    Pequeno e sem pegar clique, para nao tampar a janelinha de escolha. Devolve as janelas."""
-    janelas = []
-    lado = 260
-    for i, mon in enumerate(monitores, start=1):
-        j = tk.Toplevel(pai)
-        cobrir_monitor(j, {"left": mon["left"] + (mon["width"] - lado) // 2, "width": lado, "height": lado,
-                           "top": mon["top"] + max(0, mon["height"] // 3 - lado // 2)})
-        j.attributes("-alpha", 0.85)
-        j.configure(bg=COR["destaque"])
-        tk.Label(j, text=str(i), bg=COR["destaque"], fg="white", font=("Segoe UI", 110, "bold")).pack(expand=True)
-        try:   # deixa o clique passar (WS_EX_LAYERED | WS_EX_TRANSPARENT)
-            j.update_idletasks()
-            hwnd = int(j.wm_frame(), 16)
-            estilo = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
-            ctypes.windll.user32.SetWindowLongW(hwnd, -20, estilo | 0x80000 | 0x20)
-        except Exception:
-            pass
-        janelas.append(j)
-    return janelas
-
-
-def perguntar_monitor(pai, monitores, atual=None):
-    """Janelinha: em qual monitor esta o Roblox? Mostra o numero em cada tela. Devolve o indice ou None."""
-    numeros = mostrar_numeros(pai, monitores)
+def perguntar_monitor(pai, monitores, atual=None, auto=None):
+    """Janelinha: em qual monitor esta o Roblox? Mostra um DESENHO dos monitores na posicao
+    em que estao (nada cobre a tela). Devolve o indice ou None."""
     win = ctk.CTkToplevel(pai)
     win.title("Escolher monitor")
     win.configure(fg_color=COR["fundo"])
     win.resizable(False, False)
-    win.attributes("-topmost", True)
     escolha = {"v": None}
+
+    def escolher(i):
+        escolha["v"] = i
+        win.destroy()
+
     ctk.CTkLabel(win, text="Em qual monitor está o Roblox?", text_color=COR["texto"],
                  font=fonte(15, "bold")).pack(padx=22, pady=(20, 4))
-    ctk.CTkLabel(win, text="O número aparece grande em cada tela.", text_color=COR["fraco"],
-                 font=fonte(12)).pack(padx=22, pady=(0, 10))
+    ctk.CTkLabel(win, text="Os monitores estão desenhados do jeito que o Windows os vê. Clique em um.",
+                 text_color=COR["fraco"], font=fonte(12), wraplength=380).pack(padx=22, pady=(0, 10))
+    # desenho em escala
+    L, H = 380, 190
+    x0 = min(m["left"] for m in monitores); y0 = min(m["top"] for m in monitores)
+    x1 = max(m["left"] + m["width"] for m in monitores); y1 = max(m["top"] + m["height"] for m in monitores)
+    esc = min((L - 20) / max(1, x1 - x0), (H - 20) / max(1, y1 - y0))
+    dx = (L - (x1 - x0) * esc) / 2; dy = (H - (y1 - y0) * esc) / 2
+    tela = tk.Canvas(win, width=L, height=H, bg=COR["fundo"], highlightthickness=0, cursor="hand2")
+    tela.pack(padx=22)
+    for i, m in enumerate(monitores):
+        a = dx + (m["left"] - x0) * esc; b = dy + (m["top"] - y0) * esc
+        c = a + m["width"] * esc; d = b + m["height"] * esc
+        cor = COR["destaque"] if i == atual else COR["sec2"]
+        tag = f"m{i}"
+        tela.create_rectangle(a + 2, b + 2, c - 2, d - 2, fill=cor, outline=COR["texto"], width=2, tags=tag)
+        tela.create_text((a + c) / 2, (b + d) / 2, text=f"{i + 1}\n{m['width']}×{m['height']}",
+                         fill="white", font=("Segoe UI", 12, "bold"), justify="center", tags=tag)
+        tela.tag_bind(tag, "<Button-1>", lambda e, i=i: escolher(i))
     for i, mon in enumerate(monitores):
-        def clicar(i=i):
-            escolha["v"] = i
-            win.destroy()
-        botao(win, rotulo_monitor(i + 1, mon), clicar, "pri" if i == atual else "sec", width=280).pack(padx=22, pady=4)
+        botao(win, rotulo_monitor(i + 1, mon), lambda i=i: escolher(i),
+              "pri" if i == atual else "sec", width=300).pack(padx=22, pady=4)
     botao(win, "Cancelar", win.destroy, "sec", width=120).pack(padx=22, pady=(10, 18))
     win.bind("<Escape>", lambda e: win.destroy())
+    win.transient(pai)
     trazer_para_frente(win)
-    win.after(50, win.lift)
-    win.after(300, win.focus_force)
     win.after(200, win.grab_set)
+    if auto is not None:          # autoteste: "clica" sozinho
+        win.after(800, lambda: escolher(auto))
     pai.wait_window(win)
-    for j in numeros:
-        try:
-            j.destroy()
-        except Exception:
-            pass
     return escolha["v"]
 
 
@@ -705,6 +697,7 @@ def selecionar_area(pai, ao_terminar, monitores=None):
         janela.lift()
         cobrir_monitor(janela, mon)
     janelas[0].focus_force()
+    janelas[0].after(60000, lambda: terminar(None))   # seguranca: nunca fica presa na tela
 
 
 _leitor = None
@@ -2170,6 +2163,10 @@ def autoteste():
         log(f"AUTOTESTE Monitores (Windows): {mons}")
         if not mons:
             raise RuntimeError("lista de monitores vazia")
+        escolhido = perguntar_monitor(janela, mons + [dict(mons[0], left=mons[0]["left"] + mons[0]["width"])], 0, auto=1)
+        log(f"AUTOTESTE Escolher monitor: clicou no {escolhido}")
+        if escolhido != 1:
+            raise RuntimeError("janela de escolher monitor nao respondeu")
         resultado = []
         selecionar_area(janela, resultado.append)
         janela.update()
@@ -2179,10 +2176,6 @@ def autoteste():
         if len(janelas) != len(mons):
             raise RuntimeError(f"{len(janelas)} telas escuras para {len(mons)} monitores")
         for w in janelas:
-            w.destroy()
-        for w in mostrar_numeros(janela, mons):
-            janela.update()
-            log(f"AUTOTESTE Numero do monitor: {w.winfo_width()}x{w.winfo_height()} em {w.winfo_rootx()},{w.winfo_rooty()}")
             w.destroy()
         janela.update()
         janela.destroy()
